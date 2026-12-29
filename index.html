@@ -73,7 +73,7 @@ const COL=[["#fff","#000"],["#111","#fff"],["#d7262b","#fff"],["#1463c4","#fff"]
 const FIELDS=[["全国勝率",.1],["当地勝率",.1],["モーター2連率",.1],["平均ST",.01],["展示タイム",.01]];
 const SAMPLE=[[6.5,6.3,38,.15,6.78],[5.4,5.2,33,.17,6.82],[5.9,6.0,41,.14,6.76],[5.6,5.1,30,.16,6.80],[4.8,4.6,36,.17,6.79],[4.3,4.0,28,.19,6.85]];
 const BASE=[55,14,12,11,6,2];
-let top=[],loaded=null,names=Array(6).fill(""),info=Array(6).fill(""),nums=[],raceDate="";
+let picks=[],loaded=null,names=Array(6).fill(""),info=Array(6).fill(""),nums=[],raceDate="";
 const esc=t=>String(t).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
 let data=copy(),odds={},kt=Array(6).fill("");
 const KT=["逃げ","差し","まくり","まくり差し"];
@@ -110,7 +110,7 @@ function calc(){
   if(a===b||a===c||b===c)continue;
   all.push({k:[a,b,c],p:s[a]/T*s2[b]/(sum(s2)-s2[a])*s3[c]/(sum(s3)-s3[a]-s3[b])});
  }
- all.sort((x,y)=>y.p-x.p);top=all.slice(0,8);
+ all.sort((x,y)=>y.p-x.p);picks=all.slice(0,8);
  $("bets").innerHTML=all.slice(0,8).map(o=>{const k=o.k.join("");return `<div class="row bet">${o.k.map(chip).join("")}<span class="pct">${(o.p*100).toFixed(1)}%</span><input class="odds" type="number" inputmode="decimal" placeholder="オッズ" aria-label="オッズ" data-k="${k}" data-p="${o.p}" value="${odds[k]||""}"><span class="ev"></span></div>`}).join("");
  document.querySelectorAll(".odds").forEach(ev);
 }
@@ -205,7 +205,7 @@ function show(){
 $("rec").onclick=()=>{
  if(!loaded)return rsay("先に出走表を読み込んでください。");
  const yen=Math.max(100,Math.floor((+$("yen").value||100)/100)*100);
- const rec={date:loaded.date,jcd:loaded.jcd,rno:loaded.rno,yen,bets:top.slice(0,+$("pts").value).map(o=>o.k.map(i=>i+1).join("-")),late:!!loaded.closed&&Date.now()>Date.parse(loaded.closed.replace(" ","T")+"+09:00"),result:"",back:null};
+ const rec={date:loaded.date,jcd:loaded.jcd,rno:loaded.rno,yen,bets:picks.slice(0,+$("pts").value).map(o=>o.k.map(i=>i+1).join("-")),late:!!loaded.closed&&Date.now()>Date.parse(loaded.closed.replace(" ","T")+"+09:00"),result:"",back:null};
  const i=log.findIndex(r=>r.date===rec.date&&r.jcd===rec.jcd&&r.rno===rec.rno);
  if(i>=0){
   if(log[i].back!==null||(rec.late&&!log[i].late))return rsay("締切後や結果が出た記録は上書きできません。");
