@@ -56,6 +56,16 @@ button{font:700 15px inherit;font-family:inherit;border:1px solid var(--accent);
 <h2>3連単の買い目候補 上位8点</h2>
 <p>オッズを入れると期待値（確率×オッズ）が出ます。1.00超なら計算上はプラスです。</p>
 <div id="bets"></div>
+<h2>予想の記録</h2>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+<label>買う点数（上位から）<select id="pts"></select></label>
+<label>1点の金額（円）<input id="yen" type="number" inputmode="numeric" min="100" step="100" value="100"></label>
+</div>
+<button id="rec">この予想を記録</button>
+<button id="fill">結果を取り込む</button>
+<p id="rmsg" role="status"></p>
+<div id="sum" style="font-weight:700"></div>
+<div id="log"></div>
 <p style="margin-top:20px">コースは枠番どおり（枠なり進入）と仮定した簡易計算で、的中率は検証していません。舟券は払戻率が約75%なので、長く買うと損になりやすい賭けです。20歳から、余裕資金で。</p>
 </main>
 <script>
@@ -63,7 +73,7 @@ const COL=[["#fff","#000"],["#111","#fff"],["#d7262b","#fff"],["#1463c4","#fff"]
 const FIELDS=[["全国勝率",.1],["当地勝率",.1],["モーター2連率",.1],["平均ST",.01],["展示タイム",.01]];
 const SAMPLE=[[6.5,6.3,38,.15,6.78],[5.4,5.2,33,.17,6.82],[5.9,6.0,41,.14,6.76],[5.6,5.1,30,.16,6.80],[4.8,4.6,36,.17,6.79],[4.3,4.0,28,.19,6.85]];
 const BASE=[55,14,12,11,6,2];
-let names=Array(6).fill(""),info=Array(6).fill(""),nums=[],raceDate="";
+let top=[],loaded=null,names=Array(6).fill(""),info=Array(6).fill(""),nums=[],raceDate="";
 const esc=t=>String(t).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
 let data=copy(),odds={},kt=Array(6).fill("");
 const KT=["逃げ","差し","まくり","まくり差し"];
@@ -100,7 +110,7 @@ function calc(){
   if(a===b||a===c||b===c)continue;
   all.push({k:[a,b,c],p:s[a]/T*s2[b]/(sum(s2)-s2[a])*s3[c]/(sum(s3)-s3[a]-s3[b])});
  }
- all.sort((x,y)=>y.p-x.p);
+ all.sort((x,y)=>y.p-x.p);top=all.slice(0,8);
  $("bets").innerHTML=all.slice(0,8).map(o=>{const k=o.k.join("");return `<div class="row bet">${o.k.map(chip).join("")}<span class="pct">${(o.p*100).toFixed(1)}%</span><input class="odds" type="number" inputmode="decimal" placeholder="オッズ" aria-label="オッズ" data-k="${k}" data-p="${o.p}" value="${odds[k]||""}"><span class="ev"></span></div>`}).join("");
  document.querySelectorAll(".odds").forEach(ev);
 }
@@ -109,7 +119,7 @@ function save(){try{localStorage.setItem("boatKt",JSON.stringify(kt));localStora
 document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.k){odds[t.dataset.k]=t.value;ev(t)}
  else{if(t.dataset.kt)kt[t.dataset.kt]=t.value;else if(t.dataset.i)data[t.dataset.i][t.dataset.j]=+t.value;odds={};save();calc()}});
-$("reset").onclick=()=>{data=copy();names.fill("");info.fill("");nums=[];odds={};kt=Array(6).fill("");$("dir").value="";$("wind").value=0;$("wave").value=0;save();inputs();calc()};
+$("reset").onclick=()=>{data=copy();names.fill("");info.fill("");nums=[];loaded=null;odds={};kt=Array(6).fill("");$("dir").value="";$("wind").value=0;$("wave").value=0;save();inputs();calc()};
 const PLACES="桐生 戸田 江戸川 平和島 多摩川 浜名湖 蒲郡 常滑 津 三国 びわこ 住之江 尼崎 鳴門 丸亀 児島 宮島 徳山 下関 若松 芦屋 福岡 唐津 大村".split(" ");
 $("jcd").innerHTML=PLACES.map((n,i)=>`<option value="${i+1}">${n}</option>`).join("");
 $("rno").innerHTML=Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}R</option>`).join("");
@@ -130,7 +140,7 @@ $("load").onclick=async()=>{
    if(p.course_number&&p.course_number!==n)moved.push(n+"号艇→"+p.course_number+"コース");
    return [r.national_win_rate,r.local_win_rate,r.motor_top_2_percent,r.average_start_timing,p.exhibition_time].map(v=>v??0);
   });
-  raceDate=$("date").value;kt=Array(6).fill("");odds={};
+  raceDate=$("date").value;loaded={date:raceDate,jcd:$("jcd").value,rno:$("rno").value,closed:race.closed_at||""};kt=Array(6).fill("");odds={};
   $("dir").value="";$("wind").value=pv.wind_speed??0;$("wave").value=pv.wave_height??0;
   save();inputs();calc();
   const has=data.some(r=>r[4]>0);
@@ -181,6 +191,48 @@ $("kbtn").onclick=async()=>{
  say(failed?`${failed}日分を取得できませんでした。もう一度押すと取り直します。`:"3勝以上ある決まり手を反映しました。");
  $("kbtn").disabled=$("load").disabled=false;
 };
+let log=[];
+try{const l=JSON.parse(localStorage.getItem("boatLog"));if(Array.isArray(l))log=l}catch(e){}
+const rsay=t=>$("rmsg").textContent=t;
+function keep(){try{localStorage.setItem("boatLog",JSON.stringify(log))}catch(e){rsay("端末に保存できませんでした。")}}
+$("pts").innerHTML=[1,2,3,4,5,6,7,8].map(n=>`<option value="${n}"${n===5?" selected":""}>${n}点</option>`).join("");
+function show(){
+ const done=log.filter(r=>r.back!==null&&!r.late),hit=done.filter(r=>r.back>0).length;
+ const inY=done.reduce((a,r)=>a+r.yen*r.bets.length,0),out=done.reduce((a,r)=>a+r.back,0);
+ $("sum").textContent=done.length?`${done.length}レース｜的中率 ${(hit/done.length*100).toFixed(0)}%｜回収率 ${(out/inY*100).toFixed(0)}%｜収支 ${out-inY}円`:"集計できる記録はまだありません。";
+ $("log").innerHTML=log.map((r,i)=>`<div class="boat" style="display:block;padding:8px 12px"><b>${r.date} ${PLACES[r.jcd-1]} ${r.rno}R</b>${r.late?"（締切後の記録・集計対象外）":""}<br><small>${r.bets.join(" / ")}　各${r.yen}円</small><br>${r.back===null?"結果待ち":`結果 ${r.result}　${r.back>0?`<span class="good">的中 ${r.back}円</span>`:"不的中"}`}<button data-del="${i}">削除</button></div>`).join("");
+}
+$("rec").onclick=()=>{
+ if(!loaded)return rsay("先に出走表を読み込んでください。");
+ const yen=Math.max(100,Math.floor((+$("yen").value||100)/100)*100);
+ const rec={date:loaded.date,jcd:loaded.jcd,rno:loaded.rno,yen,bets:top.slice(0,+$("pts").value).map(o=>o.k.map(i=>i+1).join("-")),late:!!loaded.closed&&Date.now()>Date.parse(loaded.closed.replace(" ","T")+"+09:00"),result:"",back:null};
+ const i=log.findIndex(r=>r.date===rec.date&&r.jcd===rec.jcd&&r.rno===rec.rno);
+ if(i>=0){
+  if(log[i].back!==null||(rec.late&&!log[i].late))return rsay("締切後や結果が出た記録は上書きできません。");
+  log[i]=rec;
+ }else log.unshift(rec);
+ keep();show();rsay(i>=0?"記録を上書きしました。":"記録しました。");
+};
+$("fill").onclick=async()=>{
+ const wait=log.filter(r=>r.back===null);
+ if(!wait.length)return rsay("結果待ちの記録はありません。");
+ $("fill").disabled=true;rsay("取り込み中…");
+ const files={};let n=0,failed=false;
+ for(const r of wait){
+  const d=r.date.replaceAll("-","");
+  try{
+   if(!files[d]){const res=await fetch(`https://boatraceopenapi.github.io/api/v1/${d.slice(0,4)}/${d}.json`,{cache:"no-store"});if(!res.ok)throw 0;files[d]=await res.json()}
+   const t=files[d].programs?.stadiums?.[r.jcd]?.races?.[r.rno]?.result?.payouts?.trifecta;
+   if(!t?.length)continue;
+   r.result=t.map(x=>x.combination).join("、");
+   r.back=t.reduce((a,x)=>a+(r.bets.includes(x.combination)?x.amount*r.yen/100:0),0);n++;
+  }catch(e){failed=true}
+ }
+ keep();show();$("fill").disabled=false;
+ rsay(`${n}件の結果を取り込みました。`+(failed?"一部は通信に失敗しました。":n<wait.length?"残りは結果がまだ出ていません。":""));
+};
+$("log").onclick=e=>{const i=e.target.dataset.del;if(i!==undefined&&confirm("この記録を削除しますか？")){log.splice(+i,1);keep();show()}};
+show();
 inputs();calc();
 </script>
 </body>
