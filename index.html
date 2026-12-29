@@ -41,6 +41,8 @@ button{font:700 15px inherit;font-family:inherit;border:1px solid var(--accent);
 </div>
 <button id="load">出走表を読み込む</button>
 <p id="msg" role="status"></p>
+<button id="kbtn">過去90日から決まり手を自動で選ぶ</button>
+<p id="kmsg" role="status">先に出走表を読み込んでください。初回は通信量が多いのでWi-Fi推奨です。</p>
 <h2>水面の状況</h2>
 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px">
 <label>風向き<select id="dir"><option value="">無風</option><option value="tail">追い風</option><option value="head">向かい風</option><option value="side">横風</option></select></label>
@@ -61,7 +63,7 @@ const COL=[["#fff","#000"],["#111","#fff"],["#d7262b","#fff"],["#1463c4","#fff"]
 const FIELDS=[["全国勝率",.1],["当地勝率",.1],["モーター2連率",.1],["平均ST",.01],["展示タイム",.01]];
 const SAMPLE=[[6.5,6.3,38,.15,6.78],[5.4,5.2,33,.17,6.82],[5.9,6.0,41,.14,6.76],[5.6,5.1,30,.16,6.80],[4.8,4.6,36,.17,6.79],[4.3,4.0,28,.19,6.85]];
 const BASE=[55,14,12,11,6,2];
-let names=Array(6).fill("");
+let names=Array(6).fill(""),info=Array(6).fill(""),nums=[],raceDate="";
 const esc=t=>String(t).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
 let data=copy(),odds={},kt=Array(6).fill("");
 const KT=["逃げ","差し","まくり","まくり差し"];
@@ -82,7 +84,7 @@ try{const s=JSON.parse(localStorage.getItem("boat"));if(s&&s.length===6)data=s;c
 const $=id=>document.getElementById(id);
 const chip=i=>`<span class="chip" style="background:${COL[i][0]};color:${COL[i][1]}">${i+1}</span>`;
 function inputs(){
- $("boats").innerHTML=data.map((r,i)=>`<div class="boat"><div class="num" style="background:${COL[i][0]};color:${COL[i][1]}">${i+1}</div><div class="f"><b style="grid-column:1/-1">${esc(names[i])}</b>${FIELDS.map(([n,s],j)=>`<label>${n}<input type="number" inputmode="decimal" step="${s}" value="${r[j]}" data-i="${i}" data-j="${j}"></label>`).join("")}<label>得意な決まり手<select data-kt="${i}"><option value="">指定なし</option>${KT.filter(k=>OK[i].includes(k)).map(k=>`<option${kt[i]===k?" selected":""}>${k}</option>`).join("")}</select></label></div></div>`).join("")
+ $("boats").innerHTML=data.map((r,i)=>`<div class="boat"><div class="num" style="background:${COL[i][0]};color:${COL[i][1]}">${i+1}</div><div class="f"><b style="grid-column:1/-1">${esc(names[i])}</b><small style="grid-column:1/-1;color:var(--sub)">${info[i]}</small>${FIELDS.map(([n,s],j)=>`<label>${n}<input type="number" inputmode="decimal" step="${s}" value="${r[j]}" data-i="${i}" data-j="${j}"></label>`).join("")}<label>得意な決まり手<select data-kt="${i}"><option value="">指定なし</option>${KT.filter(k=>OK[i].includes(k)).map(k=>`<option${kt[i]===k?" selected":""}>${k}</option>`).join("")}</select></label></div></div>`).join("")
 }
 function strength(){
  const avg=j=>{const v=data.map(r=>r[j]).filter(x=>x>0);return v.length?v.reduce((a,b)=>a+b,0)/v.length:0};
@@ -107,7 +109,7 @@ function save(){try{localStorage.setItem("boatKt",JSON.stringify(kt));localStora
 document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.k){odds[t.dataset.k]=t.value;ev(t)}
  else{if(t.dataset.kt)kt[t.dataset.kt]=t.value;else if(t.dataset.i)data[t.dataset.i][t.dataset.j]=+t.value;odds={};save();calc()}});
-$("reset").onclick=()=>{data=copy();names.fill("");odds={};kt=Array(6).fill("");$("dir").value="";$("wind").value=0;$("wave").value=0;save();inputs();calc()};
+$("reset").onclick=()=>{data=copy();names.fill("");info.fill("");nums=[];odds={};kt=Array(6).fill("");$("dir").value="";$("wind").value=0;$("wave").value=0;save();inputs();calc()};
 const PLACES="桐生 戸田 江戸川 平和島 多摩川 浜名湖 蒲郡 常滑 津 三国 びわこ 住之江 尼崎 鳴門 丸亀 児島 宮島 徳山 下関 若松 芦屋 福岡 唐津 大村".split(" ");
 $("jcd").innerHTML=PLACES.map((n,i)=>`<option value="${i+1}">${n}</option>`).join("");
 $("rno").innerHTML=Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}R</option>`).join("");
@@ -124,17 +126,60 @@ $("load").onclick=async()=>{
   const pv=race.preview||{},moved=[];
   data=[1,2,3,4,5,6].map(n=>{
    const r=race.racers[n]||{},p=pv.racers?.[n]||{};
-   names[n-1]=r.name||"";
+   names[n-1]=r.name||"";nums[n-1]=r.number;info[n-1]="";
    if(p.course_number&&p.course_number!==n)moved.push(n+"号艇→"+p.course_number+"コース");
    return [r.national_win_rate,r.local_win_rate,r.motor_top_2_percent,r.average_start_timing,p.exhibition_time].map(v=>v??0);
   });
-  kt=Array(6).fill("");odds={};
+  raceDate=$("date").value;kt=Array(6).fill("");odds={};
   $("dir").value="";$("wind").value=pv.wind_speed??0;$("wave").value=pv.wave_height??0;
   save();inputs();calc();
   const has=data.some(r=>r[4]>0);
   msg("読み込みました。"+(has?"":"直前情報はまだ出ていません。")+"風向きは自分で選んでください。"+(moved.length?"進入が枠と違います（"+moved.join("、")+"）。この予想は枠なりで計算しています。":""));
  }catch(e){msg(e instanceof TypeError?"通信できませんでした。ネット接続と、このページの置き場所を確認してください。":e.message)}
  $("load").disabled=false;
+};
+// 1日ごとの勝者 [登録番号, 決まり手番号] を端末に保存して、次回は再取得しない
+let wins={};
+try{wins=JSON.parse(localStorage.getItem("boatWins"))||{}}catch(e){}
+async function dayWins(d){
+ if(wins[d])return wins[d];
+ const res=await fetch(`https://boatraceopenapi.github.io/api/v1/${d.slice(0,4)}/${d}.json`);
+ if(res.status===404)return [];
+ if(!res.ok)throw new Error(res.status);
+ const list=[];
+ for(const st of Object.values((await res.json()).programs?.stadiums||{}))
+  for(const race of Object.values(st.races||{})){
+   const r=race.result;if(!r?.technique_number)continue;
+   for(const p of Object.values(r.racers||{}))if(p.place_number===1)list.push([p.number,r.technique_number]);
+  }
+ const today=new Date(Date.now()+9*36e5).toISOString().slice(0,10).replaceAll("-","");
+ if(d<today&&list.length)wins[d]=list;
+ return list;
+}
+$("kbtn").onclick=async()=>{
+ const say=t=>$("kmsg").textContent=t;
+ if(!nums.length)return say("先に出走表を読み込んでください。");
+ const target=nums.slice(),base=Date.parse(raceDate),days=[];
+ for(let i=1;i<=90;i++){const d=new Date(base-i*864e5).toISOString().slice(0,10);if(d>="2026-01-01")days.push(d.replaceAll("-",""))}
+ $("kbtn").disabled=$("load").disabled=true;
+ const count=target.map(()=>[0,0,0,0]);let done=0,failed=0,next=0;
+ await Promise.all(Array.from({length:4},async()=>{
+  while(next<days.length){
+   const d=days[next++];
+   try{for(const [no,t] of await dayWins(d)){const i=target.indexOf(no);if(i>=0&&t>=1&&t<=4)count[i][t-1]++}}catch(e){failed++}
+   say(`集計中… ${++done}/${days.length}日`);
+  }
+ }));
+ count.forEach((c,i)=>{
+  let best="",max=2;
+  KT.forEach((k,j)=>{if(OK[i].includes(k)&&c[j]>max){best=k;max=c[j]}});
+  kt[i]=best;
+  info[i]="90日の勝ち: "+KT.map((k,j)=>k+c[j]).join("・");
+ });
+ try{const keep=new Set(days);for(const d in wins)if(!keep.has(d))delete wins[d];localStorage.setItem("boatWins",JSON.stringify(wins))}catch(e){}
+ odds={};save();inputs();calc();
+ say(failed?`${failed}日分を取得できませんでした。もう一度押すと取り直します。`:"3勝以上ある決まり手を反映しました。");
+ $("kbtn").disabled=$("load").disabled=false;
 };
 inputs();calc();
 </script>
