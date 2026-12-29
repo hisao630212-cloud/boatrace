@@ -43,6 +43,11 @@ button{font:700 15px inherit;font-family:inherit;border:1px solid var(--accent);
 <p id="msg" role="status"></p>
 <button id="kbtn">過去90日から決まり手を自動で選ぶ</button>
 <p id="kmsg" role="status">先に出走表を読み込んでください。初回は通信量が多いのでWi-Fi推奨です。</p>
+<h2>3号艇狙いのレースを探す</h2>
+<p>上の日付の全レースから、条件に近い順に5つ出します（締切後は除きます）。</p>
+<button id="scan">3号艇狙いを探す</button>
+<p id="smsg" role="status"></p>
+<div id="found"></div>
 <h2>水面の状況</h2>
 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px">
 <label>風向き<select id="dir"><option value="">無風</option><option value="tail">追い風</option><option value="head">向かい風</option><option value="side">横風</option></select></label>
@@ -233,6 +238,46 @@ $("fill").onclick=async()=>{
 };
 $("log").onclick=e=>{const i=e.target.dataset.del;if(i!==undefined&&confirm("この記録を削除しますか？")){log.splice(+i,1);keep();show()}};
 show();
+// 3コースは枠なり(3号艇=3コース)と仮定。点数はSTの速さ・1号艇の弱さ・3号艇の力の目安
+function score3(race){
+ const R=race.racers;if(!R?.[1]||!R?.[2]||!R?.[3])return null;
+ const a=R[1],b=R[2],c=R[3],pv=race.preview?.racers||{};
+ if(pv[3]?.course_number&&pv[3].course_number!==3)return null;
+ const st=c.average_start_timing,s1=a.average_start_timing,s2=b.average_start_timing;
+ if(!(st>0&&s1>0&&s2>0&&c.national_win_rate>0&&a.national_win_rate>0))return null;
+ // 必須条件: STが内の2艇以上に速いか同じ、かつ全国勝率4.5以上
+ if(st>s1||st>s2||c.national_win_rate<4.5)return null;
+ let p=((s1-st)+(s2-st))*200+(c.national_win_rate-a.national_win_rate)*10;
+ const why=[`ST ${st}（1号艇${s1}・2号艇${s2}）`,`勝率 ${c.national_win_rate}（1号艇${a.national_win_rate}）`];
+ if(c.motor_top_2_percent>0){p+=(c.motor_top_2_percent-33)*.3;why.push(`モーター2連率 ${c.motor_top_2_percent}%`)}
+ const e=[1,2,3].map(n=>pv[n]?.exhibition_time);
+ if(e.every(x=>x>0)){p+=((e[0]+e[1])/2-e[2])*100;why.push(`展示 ${e[2]}（1号艇${e[0]}・2号艇${e[1]}）`)}
+ let mk=0;for(const d in wins)for(const [no,t] of wins[d])if(no===c.number&&(t===3||t===4))mk++;
+ if(mk){p+=mk*3;why.push(`まくり系の勝ち ${mk}回（保存済みの結果から）`)}
+ return {p,why,name:c.name};
+}
+let found=[];
+$("scan").onclick=async()=>{
+ const say=t=>$("smsg").textContent=t,date=$("date").value,d=date.replaceAll("-","");
+ $("found").innerHTML="";if(!d)return say("日付を選んでください。");
+ say("探しています…");$("scan").disabled=true;
+ try{
+  const res=await fetch(`https://boatraceopenapi.github.io/api/v1/${d.slice(0,4)}/${d}.json`,{cache:"no-store"});
+  if(!res.ok)throw new Error(res.status===404?"この日のデータはまだありません。":"取得に失敗しました（"+res.status+"）。");
+  found=[];
+  for(const [j,st] of Object.entries((await res.json()).programs?.stadiums||{}))
+   for(const [r,race] of Object.entries(st.races||{})){
+    const end=race.closed_at?Date.parse(race.closed_at.replace(" ","T")+"+09:00"):0;
+    if(race.result?.technique_number||(end&&end<Date.now()))continue;
+    const x=score3(race);if(x)found.push({...x,date,j,r,time:(race.closed_at||"").slice(11,16)});
+   }
+  found.sort((a,b)=>b.p-a.p);found=found.slice(0,5);
+  $("found").innerHTML=found.map((f,i)=>`<div class="boat" style="display:block;padding:8px 12px"><b>${PLACES[f.j-1]} ${f.r}R</b>　締切 ${f.time}<br><b>3号艇 ${esc(f.name)}</b><br><small>${f.why.join("<br>")}</small><button data-go="${i}">このレースを読み込む</button></div>`).join("");
+  say(found.length?`${found.length}レース見つかりました。`:"条件に合う締切前のレースはありません。");
+ }catch(e){say(e instanceof TypeError?"通信できませんでした。":e.message)}
+ $("scan").disabled=false;
+};
+$("found").onclick=e=>{const i=e.target.dataset.go;if(i===undefined)return;const f=found[i];$("date").value=f.date;$("jcd").value=f.j;$("rno").value=f.r;$("load").click();$("msg").scrollIntoView({block:"center"})};
 inputs();calc();
 </script>
 </body>
