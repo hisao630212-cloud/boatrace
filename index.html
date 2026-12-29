@@ -45,6 +45,7 @@ button{font:700 15px inherit;font-family:inherit;border:1px solid var(--accent);
 <p id="kmsg" role="status">先に出走表を読み込んでください。初回は通信量が多いのでWi-Fi推奨です。</p>
 <h2>3号艇狙いのレースを探す</h2>
 <p>上の日付の全レースから、条件に近い順に5つ出します（締切後は除きます）。</p>
+<button id="c3btn">3コース成績を集計（過去180日・初回はWi-Fi推奨）</button>
 <button id="scan">3号艇狙いを探す</button>
 <p id="smsg" role="status"></p>
 <div id="found"></div>
@@ -253,9 +254,59 @@ function score3(race){
  const e=[1,2,3].map(n=>pv[n]?.exhibition_time);
  if(e.every(x=>x>0)){p+=((e[0]+e[1])/2-e[2])*100;why.push(`展示 ${e[2]}（1号艇${e[0]}・2号艇${e[1]}）`)}
  let mk=0;for(const d in wins)for(const [no,t] of wins[d])if(no===c.number&&(t===3||t===4))mk++;
- if(mk){p+=mk*3;why.push(`まくり系の勝ち ${mk}回（保存済みの結果から）`)}
+ if(mk&&!Object.keys(c3).length){p+=mk*3;why.push(`まくり系の勝ち ${mk}回（保存済みの結果から）`)}
+ // 2号艇の凹み(壁の弱さ)を重視
+ if(s2-st>=.02){p+=8;why.push("2号艇のSTが遅め（壁が弱い）")}
+ // 4号艇のSTが速いと、先にまくられる恐れ
+ const s4=R[4]?.average_start_timing;
+ if(s4>0&&s4<st){p-=(st-s4)*200;why.push(`注意: 4号艇のSTが速い（${s4}）`)}
+ if(race.preview?.wind_speed>=3){p+=3;why.push(`風速 ${race.preview.wind_speed}m（3m以上）`)}
+ // 級別番号は 1=A1、2=A2 と仮定
+ if(c.rank_number===1){p+=6;why.push("3号艇はA1級")}else if(c.rank_number===2)p+=3;
+ // 3コース成績。出走が少ない選手は全国平均12.5%側に寄せて点数化
+ let n=0,w=0,m=0,ms=0;
+ for(const d in c3)for(const [no,t] of c3[d])if(no===c.number){n++;if(t){w++;if(t===3)m++;if(t===4)ms++}}
+ if(n){p+=((w+1.25)/(n+10)-.125)*80;why.push(`3コース ${w}勝/${n}走（${(w/n*100).toFixed(0)}%）まくり${m}・まくり差し${ms}${n<5?" ※少なく参考程度":""}`)}
+ else why.push("3コース成績: データなし（未集計か出走なし）");
  return {p,why,name:c.name};
 }
+// 1日ごとに3コース進入者の [登録番号, 勝った時の決まり手(負けは0)] を保存
+let c3={};
+try{c3=JSON.parse(localStorage.getItem("boatC3"))||{}}catch(e){}
+$("c3btn").onclick=async()=>{
+ const say=t=>$("smsg").textContent=t,base=Date.parse($("date").value),days=[];
+ if(!base)return say("日付を選んでください。");
+ const today=new Date(Date.now()+9*36e5).toISOString().slice(0,10).replaceAll("-","");
+ for(let i=1;i<=180;i++){const d=new Date(base-i*864e5).toISOString().slice(0,10);if(d>="2026-01-01")days.push(d.replaceAll("-",""))}
+ $("c3btn").disabled=$("scan").disabled=true;
+ const got={};let next=0,done=0,failed=0;
+ await Promise.all(Array.from({length:4},async()=>{
+  while(next<days.length){
+   const d=days[next++];
+   try{
+    if(c3[d])got[d]=c3[d];
+    else{
+     const res=await fetch(`https://boatraceopenapi.github.io/api/v1/${d.slice(0,4)}/${d}.json`);
+     if(!res.ok){if(res.status!==404)failed++}
+     else{
+      const list=[];
+      for(const st of Object.values((await res.json()).programs?.stadiums||{}))
+       for(const race of Object.values(st.races||{})){
+        const r=race.result;if(!r?.technique_number)continue;
+        for(const q of Object.values(r.racers||{}))if(q.course_number===3&&q.number)list.push([q.number,q.place_number===1?r.technique_number:0]);
+       }
+      if(d<today&&list.length)got[d]=list;
+     }
+    }
+   }catch(e){failed++}
+   say(`集計中… ${++done}/${days.length}日`);
+  }
+ }));
+ c3=got;let saved=true;
+ try{localStorage.setItem("boatC3",JSON.stringify(c3))}catch(e){saved=false}
+ say(`${Object.keys(c3).length}日分を集計しました。`+(failed?`${failed}日分は失敗（もう一度押すと取り直します）。`:"")+(saved?"":"端末に保存できず、閉じると消えます。")+"続けて「3号艇狙いを探す」を押してください。");
+ $("c3btn").disabled=$("scan").disabled=false;
+};
 let found=[];
 $("scan").onclick=async()=>{
  const say=t=>$("smsg").textContent=t,date=$("date").value,d=date.replaceAll("-","");
@@ -269,10 +320,13 @@ $("scan").onclick=async()=>{
    for(const [r,race] of Object.entries(st.races||{})){
     const end=race.closed_at?Date.parse(race.closed_at.replace(" ","T")+"+09:00"):0;
     if(race.result?.technique_number||(end&&end<Date.now()))continue;
-    const x=score3(race);if(x)found.push({...x,date,j,r,time:(race.closed_at||"").slice(11,16)});
+    const x=score3(race);
+    // 戸田・江戸川・平和島・三国・福岡は3コースが比較的強いとされる
+    if(x&&["2","3","4","10","22"].includes(j)){x.p+=4;x.why.push("3コースが比較的強いとされる場")}
+    if(x)found.push({...x,date,j,r,time:(race.closed_at||"").slice(11,16)});
    }
   found.sort((a,b)=>b.p-a.p);found=found.slice(0,5);
-  $("found").innerHTML=found.map((f,i)=>`<div class="boat" style="display:block;padding:8px 12px"><b>${PLACES[f.j-1]} ${f.r}R</b>　締切 ${f.time}<br><b>3号艇 ${esc(f.name)}</b><br><small>${f.why.join("<br>")}</small><button data-go="${i}">このレースを読み込む</button></div>`).join("");
+  $("found").innerHTML=found.map((f,i)=>`<div class="boat" style="display:block;padding:8px 12px"><b>${PLACES[f.j-1]} ${f.r}R</b>　締切 ${f.time}<br><b>3号艇 ${esc(f.name)}</b><br><small>${f.why.join("<br>")}</small><br>目安の買い目: まくりなら 3-1=4／まくり差しなら 3-1=2<button data-go="${i}">このレースを読み込む</button></div>`).join("");
   say(found.length?`${found.length}レース見つかりました。`:"条件に合う締切前のレースはありません。");
  }catch(e){say(e instanceof TypeError?"通信できませんでした。":e.message)}
  $("scan").disabled=false;
