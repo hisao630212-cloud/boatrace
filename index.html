@@ -46,6 +46,7 @@ button{font:700 15px inherit;font-family:inherit;border:1px solid var(--accent);
 <h2>3号艇狙いのレースを探す</h2>
 <p>上の日付の全レースから、条件に近い順に5つ出します（締切後は除きます）。</p>
 <button id="c3btn">3コース成績を集計（過去180日・初回はWi-Fi推奨）</button>
+<label>3号艇の級別<select id="cls"><option value="23">A2・B1だけ</option><option value="1">A1だけ</option><option value="">すべて</option></select></label>
 <button id="scan">3号艇狙いを探す</button>
 <p id="smsg" role="status"></p>
 <div id="found"></div>
@@ -268,7 +269,7 @@ function score3(race){
  for(const d in c3)for(const [no,t] of c3[d])if(no===c.number){n++;if(t){w++;if(t===3)m++;if(t===4)ms++}}
  if(n){p+=((w+1.25)/(n+10)-.125)*80;why.push(`3コース ${w}勝/${n}走（${(w/n*100).toFixed(0)}%）まくり${m}・まくり差し${ms}${n<5?" ※少なく参考程度":""}`)}
  else why.push("3コース成績: データなし（未集計か出走なし）");
- return {p,why,name:c.name};
+ return {p,why,name:c.name,rank:c.rank_number};
 }
 // 1日ごとに3コース進入者の [登録番号, 勝った時の決まり手(負けは0)] を保存
 let c3={};
@@ -320,13 +321,13 @@ $("scan").onclick=async()=>{
    for(const [r,race] of Object.entries(st.races||{})){
     const end=race.closed_at?Date.parse(race.closed_at.replace(" ","T")+"+09:00"):0;
     if(race.result?.technique_number||(end&&end<Date.now()))continue;
-    const x=score3(race);
+    let x=score3(race);const cls=$("cls").value;if(x&&cls&&!cls.includes(String(x.rank)))x=null;
     // 戸田・江戸川・平和島・三国・福岡は3コースが比較的強いとされる
     if(x&&["2","3","4","10","22"].includes(j)){x.p+=4;x.why.push("3コースが比較的強いとされる場")}
     if(x)found.push({...x,date,j,r,time:(race.closed_at||"").slice(11,16)});
    }
   found.sort((a,b)=>b.p-a.p);found=found.slice(0,5);
-  $("found").innerHTML=found.map((f,i)=>`<div class="boat" style="display:block;padding:8px 12px"><b>${PLACES[f.j-1]} ${f.r}R</b>　締切 ${f.time}<br><b>3号艇 ${esc(f.name)}</b><br><small>${f.why.join("<br>")}</small><br>目安の買い目: まくりなら 3-1=4／まくり差しなら 3-1=2<button data-go="${i}">このレースを読み込む</button></div>`).join("");
+  $("found").innerHTML=found.map((f,i)=>`<div class="boat" style="display:block;padding:8px 12px"><b>${PLACES[f.j-1]} ${f.r}R</b>　締切 ${f.time}<br><b>3号艇 ${esc(f.name)}</b>（${["","A1","A2","B1","B2"][f.rank]||"級別不明"}）<br><small>${f.why.join("<br>")}</small><br>目安の買い目: まくりなら 3-1=4／まくり差しなら 3-1=2<button data-go="${i}">このレースを読み込む</button></div>`).join("");
   say(found.length?`${found.length}レース見つかりました。`:"条件に合う締切前のレースはありません。");
  }catch(e){say(e instanceof TypeError?"通信できませんでした。":e.message)}
  $("scan").disabled=false;
