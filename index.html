@@ -48,6 +48,8 @@ button{font:700 15px inherit;font-family:inherit;border:1px solid var(--accent);
 <button id="c3btn">3コース成績を集計（過去180日・初回はWi-Fi推奨）</button>
 <label>3号艇の級別<select id="cls"><option value="23">A2・B1だけ</option><option value="1">A1だけ</option><option value="">すべて</option></select></label>
 <button id="scan">3号艇狙いを探す</button>
+<button id="pick">厳選（A2・B1）を探す</button>
+<p><small>厳選の条件: 3号艇がA2かB1で全国勝率5.5以上、1号艇の勝率5未満、3号艇の3コース勝率20%以上（先に3コース成績を集計）。過去90日の検証では3号艇1着が約26〜31%（1日平均2.4R）。目安の4点の回収率は約60%で、買い続けると損をする結果でした。</small></p>
 <p id="smsg" role="status"></p>
 <div id="found"></div>
 <h2>3号艇の成績</h2>
@@ -290,7 +292,7 @@ $("c3btn").onclick=async()=>{
  if(!base)return say("日付を選んでください。");
  const today=new Date(Date.now()+9*36e5).toISOString().slice(0,10).replaceAll("-","");
  for(let i=1;i<=180;i++){const d=new Date(base-i*864e5).toISOString().slice(0,10);if(d>="2026-01-01")days.push(d.replaceAll("-",""))}
- $("c3btn").disabled=$("scan").disabled=true;
+ $("c3btn").disabled=$("scan").disabled=$("pick").disabled=true;
  const got={};let next=0,done=0,failed=0;
  await Promise.all(Array.from({length:4},async()=>{
   while(next<days.length){
@@ -317,7 +319,7 @@ $("c3btn").onclick=async()=>{
  c3=got;let saved=true;
  try{localStorage.setItem("boatC3",JSON.stringify(c3))}catch(e){saved=false}
  say(`${Object.keys(c3).length}日分を集計しました。`+(failed?`${failed}日分は失敗（もう一度押すと取り直します）。`:"")+(saved?"":"端末に保存できず、閉じると消えます。")+"続けて「3号艇狙いを探す」を押してください。");
- $("c3btn").disabled=$("scan").disabled=false;
+ $("c3btn").disabled=$("scan").disabled=$("pick").disabled=false;
 };
 let found=[],log3=[];
 try{const l=JSON.parse(localStorage.getItem("boat3Log"));if(Array.isArray(l))log3=l}catch(e){}
@@ -360,10 +362,11 @@ $("r3btn").onclick=async()=>{
  say(`${n}件の結果を取り込みました。`+(failed?"一部の日は取得できませんでした。":""));
 };
 show3();
-$("scan").onclick=async()=>{
+async function scan(gen){
  const say=t=>$("smsg").textContent=t,date=$("date").value,d=date.replaceAll("-","");
  $("found").innerHTML="";if(!d)return say("日付を選んでください。");
- say("探しています…");$("scan").disabled=true;
+ if(gen&&!Object.keys(c3).length)return say("先に「3コース成績を集計」を押してください。");
+ say("探しています…");$("scan").disabled=$("pick").disabled=true;
  try{
   const res=await fetch(`https://boatraceopenapi.github.io/api/v1/${d.slice(0,4)}/${d}.json`,{cache:"no-store"});
   if(!res.ok)throw new Error(res.status===404?"この日のデータはまだありません。":"取得に失敗しました（"+res.status+"）。");
@@ -375,6 +378,8 @@ $("scan").onclick=async()=>{
     let x=score3(race);
     if(x){
      if(["2","3","4","10","22"].includes(j))x.tags.push("3コースが強い場");
+     x.gen=(x.rank===2||x.rank===3)&&race.racers[3].national_win_rate>=5.5&&x.tags.includes("1号艇の勝率5未満")&&x.tags.includes("3コース勝率20%以上");
+     if(x.gen)x.tags.push("厳選");
      // 級別の絞り込み前にすべて記録する(結果が出る前の条件だけを残す)
      if(end){
       const old=log3.find(q=>q.date===date&&q.j===j&&q.r===r);
@@ -382,18 +387,20 @@ $("scan").onclick=async()=>{
      }
      const adj=learned(x.tags);if(adj.p){x.p+=adj.p;x.why.push(`過去の成績による補正 ${adj.p>0?"+":""}${adj.p.toFixed(1)}点`)}
     }
-    const cls=$("cls").value;if(x&&cls&&!cls.includes(String(x.rank)))x=null;
+    const cls=$("cls").value;if(x&&(gen?!x.gen:cls&&!cls.includes(String(x.rank))))x=null;
     // 戸田・江戸川・平和島・三国・福岡は3コースが比較的強いとされる
     if(x&&["2","3","4","10","22"].includes(j)){x.p+=4;x.why.push("3コースが比較的強いとされる場")}
     if(x)found.push({...x,date,j,r,time:(race.closed_at||"").slice(11,16)});
    }
   save3();show3();
-  found.sort((a,b)=>b.p-a.p);found=found.slice(0,5);
+  found.sort((a,b)=>b.p-a.p);if(!gen)found=found.slice(0,5);
   $("found").innerHTML=found.map((f,i)=>`<div class="boat" style="display:block;padding:8px 12px"><b>${PLACES[f.j-1]} ${f.r}R</b>　締切 ${f.time}<br><b>3号艇 ${esc(f.name)}</b>（${["","A1","A2","B1","B2"][f.rank]||"級別不明"}）<br><small>${f.why.join("<br>")}</small><br>目安の買い目: まくりなら 3-1=4／まくり差しなら 3-1=2<button data-go="${i}">このレースを読み込む</button></div>`).join("");
   say(found.length?`${found.length}レース見つかりました。`:"条件に合う締切前のレースはありません。");
  }catch(e){say(e instanceof TypeError?"通信できませんでした。":e.message)}
- $("scan").disabled=false;
-};
+ $("scan").disabled=$("pick").disabled=false;
+}
+$("scan").onclick=()=>scan(false);
+$("pick").onclick=()=>scan(true);
 $("found").onclick=e=>{const i=e.target.dataset.go;if(i===undefined)return;const f=found[i];$("date").value=f.date;$("jcd").value=f.j;$("rno").value=f.r;$("load").click();$("msg").scrollIntoView({block:"center"})};
 inputs();calc();
 </script>
