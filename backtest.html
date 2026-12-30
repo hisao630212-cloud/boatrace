@@ -30,6 +30,15 @@ a{color:#5cc8e0}
 const PLACES="桐生 戸田 江戸川 平和島 多摩川 浜名湖 蒲郡 常滑 津 三国 びわこ 住之江 尼崎 鳴門 丸亀 児島 宮島 徳山 下関 若松 芦屋 福岡 唐津 大村".split(" ");
 const PICKS=["3-1-4","3-4-1","3-1-2","3-2-1"],STRONG=["2","3","4","10","22"];
 const $=id=>document.getElementById(id);
+// 比較する買い目(各100円)
+const SETS=[["今の4点",PICKS],["3-1-全",["3-1-2","3-1-4","3-1-5","3-1-6"]],["3-1-全＋3-2-1",["3-1-2","3-1-4","3-1-5","3-1-6","3-2-1"]],["3-12-全（8点）",["3-1-2","3-1-4","3-1-5","3-1-6","3-2-1","3-2-4","3-2-5","3-2-6"]]];
+const BAD=["12","13","24"]; // 住之江・尼崎・大村
+function setTable(title,g){
+ if(!g.length)return "";
+ return `<h2>${title}（${g.length}R）</h2><table><tr><th>買い目</th><th>点数</th><th>的中率</th><th>回収率</th><th>最高配当を除く</th></tr>${SETS.map(([n,s])=>{
+  const b=g.map(q=>q.tri.reduce((a,t)=>a+(s.includes(t[0])?t[1]:0),0)),sum=b.reduce((a,v)=>a+v,0),max=b.reduce((a,v)=>Math.max(a,v),0),cost=g.length*s.length*100;
+  return `<tr><td>${n}</td><td>${s.length}</td><td>${(b.filter(v=>v>0).length/g.length*100).toFixed(1)}%</td><td>${Math.round(sum/cost*100)}%</td><td>${Math.round((sum-max)/cost*100)}%</td></tr>`}).join("")}</table>`;
+}
 // 1日分を必要な項目だけに縮めて端末(IndexedDB)に保存する
 let db=null;
 const openDb=()=>new Promise(ok=>{try{const q=indexedDB.open("boatBack",1);q.onupgradeneeded=()=>q.result.createObjectStore("d");q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)}catch(e){ok(null)}});
@@ -105,7 +114,14 @@ $("run").onclick=async()=>{
  const testDays=dates.filter(d=>d.test),mid=testDays[testDays.length>>1].d;
  const combos={};for(const q of picked.filter(q=>q.win))for(const [c] of q.tri)if(c.startsWith("3-"))combos[c]=(combos[c]||0)+1;
  const wins=picked.filter(q=>q.win).length;
- $("out").innerHTML=table("条件の効果",[["条件なし（全レース）",base],["必須条件をクリア",picked]])
+ const good=picked.filter(q=>!BAD.includes(q.j));
+ // 除く3場は直近30日の結果から選んだので、それより前の期間で確かめる
+ const recent=new Date(jst-30*864e5).toISOString().slice(0,10).replaceAll("-",""),old=g=>g.filter(q=>q.date<recent);
+ $("out").innerHTML=setTable("買い目の比較",picked)
+  +setTable("買い目の比較・住之江/尼崎/大村を除く",good)
+  +setTable("直近30日より前だけ・全場",old(picked))
+  +setTable("直近30日より前だけ・3場を除く",old(good))
+  +table("条件の効果",[["条件なし（全レース）",base],["必須条件をクリア",picked]])
   +table("条件ごと",tags.map(t=>[t,picked.filter(q=>q.tags.includes(t))]))
   +table("前半と後半（差が大きい条件は偶然の可能性）",[["前半",picked.filter(q=>q.date<mid)],["後半",picked.filter(q=>q.date>=mid)]])
   +table("レース場ごと",PLACES.map((n,i)=>[n,picked.filter(q=>q.j===String(i+1))]))
