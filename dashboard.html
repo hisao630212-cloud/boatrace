@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>舟券集計ダッシュボード</title>
+<style>
+:root{color-scheme:dark;--bg:#071a25;--card:#0e2937;--ink:#e4f2f7;--sub:#93b3c1;--line:#21485a;--accent:#5cc8e0;--hit:#ffd45c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 sans-serif}
+main{max-width:560px;margin:auto;padding:14px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:20px 0 8px}
+p,small{color:var(--sub);font-size:12px}
+select,button{width:100%;font:inherit;padding:9px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.f{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tile{background:var(--card);border-radius:8px;padding:8px;text-align:center}
+.tile b{display:block;font-size:18px}
+.race{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:6px 0}
+.race.hit{border-color:var(--hit)}.race.hit .pay{color:var(--hit);font-weight:700}
+.race.miss3{border-color:var(--accent);border-style:dashed}
+.three{background:var(--card);border-radius:8px;padding:8px 12px;margin-top:6px}
+.top{display:flex;justify-content:space-between;gap:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:5px 2px;text-align:right}td:first-child,th:first-child{text-align:left}
+svg{width:100%;height:120px;background:var(--card);border-radius:8px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>舟券集計ダッシュボード</h1>
+<p>記録した買い目を「買ったとしたら」の集計です。<a href="./">予想アプリに戻る</a></p>
+<div class="f">
+<label>記録の種類<select id="src"><option value="3">3号艇狙い（4点・各100円）</option><option value="m">手動で記録した予想</option></select></label>
+<label>日付<select id="day"></select></label>
+<label>レース場<select id="place"></select></label>
+<label>表示<select id="show"><option value="">すべて</option><option value="hit">的中だけ</option><option value="wait">結果待ち</option><option value="win3">3号艇が1着</option><option value="miss3">3号艇1着で外れ</option></select></label>
+</div>
+<button id="get">最新の結果を取り込む</button>
+<p id="msg" role="status"></p>
+<div class="tiles" id="tiles"></div>
+<div class="three" id="three"></div>
+<h2>収支の推移（古い順）</h2>
+<div id="chart"></div>
+<h2>レース場ごと</h2>
+<div id="venues"></div>
+<h2>レース一覧（新しい順）</h2>
+<div id="list"></div>
+</main>
+<script>
+const PLACES="桐生 戸田 江戸川 平和島 多摩川 浜名湖 蒲郡 常滑 津 三国 びわこ 住之江 尼崎 鳴門 丸亀 児島 宮島 徳山 下関 若松 芦屋 福岡 唐津 大村".split(" ");
+const PICKS=["3-1-4","3-4-1","3-1-2","3-2-1"];
+const $=id=>document.getElementById(id);
+const load=k=>{try{const v=JSON.parse(localStorage.getItem(k));return Array.isArray(v)?v:[]}catch(e){return []}};
+// 取り込んだ結果(出目・配当・締切・選手名)はこのページ専用に保存する
+let info={};try{info=JSON.parse(localStorage.getItem("boatDash"))||{}}catch(e){}
+const yen=n=>n.toLocaleString()+"円";
+const esc=t=>String(t).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
+function rows(){
+ const three=$("src").value==="3";
+ const list=three?load("boat3Log").map(q=>({date:q.date,j:q.j,r:q.r,bets:PICKS,unit:100,back:q.win===null?null:q.back,win:q.win}))
+  :load("boatLog").filter(q=>!q.late).map(q=>({date:q.date,j:q.jcd,r:q.rno,bets:q.bets,unit:q.yen,back:q.back}));
+ return list.map(x=>{
+  const i=info[x.date+"_"+x.j+"_"+x.r]||{};
+  if(i.res){x.back=i.res.reduce((a,t)=>a+(x.bets.includes(t[0])?t[1]*x.unit/100:0),0)}
+  if(i.res)x.win=i.res.some(t=>t[0].startsWith("3-"));
+  return {...x,cost:x.unit*x.bets.length,res:i.res,close:i.close||"",name:three?i.name||"":""};
+ });
+}
+function total(g){
+ const d=g.filter(x=>x.back!==null),cost=d.reduce((a,x)=>a+x.cost,0),back=d.reduce((a,x)=>a+x.back,0);
+ return {n:d.length,hit:d.filter(x=>x.back>0).length,cost,back,rate:cost?Math.round(back/cost*100):0};
+}
+function options(id,first,values,label){
+ const cur=$(id).value;
+ $(id).innerHTML=`<option value="">${first}</option>`+values.map(v=>`<option value="${v}">${label(v)}</option>`).join("");
+ $(id).value=values.map(String).includes(cur)?cur:"";
+}
+function draw(){
+ const all=rows();
+ options("day","全期間",[...new Set(all.map(x=>x.date))].sort().reverse(),d=>d);
+ options("place","全レース場",[...new Set(all.map(x=>+x.j))].sort((a,b)=>a-b),j=>PLACES[j-1]);
+ const day=$("day").value,place=$("place").value,show=$("show").value;
+ const g=all.filter(x=>(!day||x.date===day)&&(!place||String(x.j)===place));
+ const t=total(g),profit=t.back-t.cost;
+ $("tiles").innerHTML=[["結果確定",t.n+"R"],["的中",t.hit+"R"],["回収率",t.n?t.rate+"%":"-"],["購入",yen(t.cost)],["払戻",yen(t.back)],["収支",(profit>0?"+":"")+yen(profit)]].map(([a,b])=>`<div class="tile"><small>${a}</small><b>${b}</b></div>`).join("");
+ const done=g.filter(x=>x.back!==null&&x.win!=null),w=done.filter(x=>x.win),ok=w.filter(x=>x.back>0).length;
+ const pct=(a,b)=>b?` (${Math.round(a/b*100)}%)`:"";
+ $("three").innerHTML=`<b>3号艇が1着: ${w.length}/${done.length}レース${pct(w.length,done.length)}</b><br>うち買い目が的中: ${ok}/${w.length}${pct(ok,w.length)}<br>うち買い目は外れ: ${w.length-ok}/${w.length}${pct(w.length-ok,w.length)}`;
+ const order=(a,b)=>a.date.localeCompare(b.date)||a.close.localeCompare(b.close)||a.j-b.j||a.r-b.r;
+ let sum=0;const pts=[0,...g.filter(x=>x.back!==null).sort(order).map(x=>sum+=x.back-x.cost)];
+ const max=Math.max(...pts,0),min=Math.min(...pts,0),Y=v=>110-(v-min)/((max-min)||1)*100;
+ $("chart").innerHTML=pts.length>1?`<svg viewBox="0 0 300 120" preserveAspectRatio="none"><line x1="0" x2="300" y1="${Y(0)}" y2="${Y(0)}" stroke="#93b3c1" stroke-dasharray="4"/><polyline fill="none" stroke="#5cc8e0" stroke-width="2" points="${pts.map((v,i)=>i/(pts.length-1)*300+","+Y(v)).join(" ")}"/></svg><small>最高 ${yen(max)}／最低 ${yen(min)}／現在 ${yen(sum)}（点線が±0）</small>`:"<p>結果が入ると表示されます。</p>";
+ const vs=[...new Set(g.filter(x=>x.back!==null).map(x=>+x.j))].map(j=>({j,...total(g.filter(x=>+x.j===j)),w:g.filter(x=>+x.j===j&&x.back!==null&&x.win).length})).sort((a,b)=>b.rate-a.rate);
+ $("venues").innerHTML=`<table><tr><th>場</th><th>3号艇1着</th><th>的中/R</th><th>購入</th><th>払戻</th><th>回収率</th></tr>${vs.map(v=>`<tr><td>${PLACES[v.j-1]}</td><td>${v.w}/${v.n}</td><td>${v.hit}/${v.n}</td><td>${yen(v.cost)}</td><td>${yen(v.back)}</td><td>${v.rate}%</td></tr>`).join("")}</table>`;
+ const shown=g.filter(x=>show==="hit"?x.back>0:show==="wait"?x.back===null:show==="win3"?x.win===true:show==="miss3"?x.win===true&&x.back===0:true).sort((a,b)=>order(b,a));
+ $("list").innerHTML=shown.map(x=>`<div class="race${x.back>0?" hit":x.win&&x.back===0?" miss3":""}"><div class="top"><b>${PLACES[x.j-1]} ${x.r}R</b><small>${x.date} ${x.close}</small></div>${x.name?`<small>3号艇 ${esc(x.name)}</small>`:""}<div class="top"><span>${x.bets.length}点・${yen(x.cost)}</span><span class="pay">${x.back===null?"結果待ち":x.back>0?"払戻 "+yen(x.back):x.win?"3号艇1着・買い目外れ":"不的中"}</span></div><small>${x.res?"3連単 "+x.res.map(t=>t[0]+"（"+yen(t[1])+"）").join("、")+"<br>":""}買い目 ${x.bets.join(" / ")}</small></div>`).join("")||"<p>該当する記録がありません。</p>";
+}
+async function fetchResults(){
+ const need=[...new Set(rows().filter(x=>!x.res).map(x=>x.date))];
+ if(!need.length){$("msg").textContent="取り込み済みです。";return}
+ $("get").disabled=true;$("msg").textContent="取り込み中…";
+ const keys=new Set(rows().map(x=>x.date+"_"+x.j+"_"+x.r));let failed=0;
+ for(const date of need){
+  const d=date.replaceAll("-","");
+  try{
+   const res=await fetch(`https://boatraceopenapi.github.io/api/v1/${d.slice(0,4)}/${d}.json`,{cache:"no-store"});
+   if(!res.ok)throw 0;
+   const st=(await res.json()).programs?.stadiums||{};
+   for(const key of keys){
+    const [k,j,r]=key.split("_");if(k!==date)continue;
+    const race=st[j]?.races?.[r];if(!race)continue;
+    const t=race.result?.payouts?.trifecta;
+    info[key]={close:(race.closed_at||"").slice(11,16),name:race.racers?.["3"]?.name||"",res:t?.length?t.map(x=>[x.combination,x.amount]):undefined};
+   }
+  }catch(e){failed++}
+ }
+ try{localStorage.setItem("boatDash",JSON.stringify(info))}catch(e){}
+ $("get").disabled=false;
+ $("msg").textContent=failed?"一部の日は取得できませんでした。":"取り込みました。結果待ちはレース後にもう一度押してください。";
+ draw();
+}
+document.addEventListener("change",draw);
+$("get").onclick=fetchResults;
+draw();fetchResults();
+</script>
+</body>
+</html>
