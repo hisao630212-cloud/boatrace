@@ -84,6 +84,9 @@ $("run").onclick=async()=>{
    say(`読み込み中… ${++done}/${dates.length}日`);
   }
  }));
+ try{
+ // 不成立などで出目が空のものは除く(保存済みのデータにも適用)
+ for(const list of data)for(const x of list)x.tri=(x.tri||[]).filter(t=>typeof t[0]==="string"&&t[1]>0);
  // 古い日から順に判定し、その日より前の3コース成績だけを使う
  const stat=new Map(),picked=[],base=[];
  dates.forEach((day,i)=>{
@@ -107,6 +110,7 @@ $("run").onclick=async()=>{
   +table("前半と後半（差が大きい条件は偶然の可能性）",[["前半",picked.filter(q=>q.date<mid)],["後半",picked.filter(q=>q.date>=mid)]])
   +table("レース場ごと",PLACES.map((n,i)=>[n,picked.filter(q=>q.j===String(i+1))]))
   +`<h2>3号艇が勝った時の出目 上位10</h2><table><tr><th>3連単</th><th>回数</th><th>割合</th></tr>${Object.entries(combos).sort((a,b)=>b[1]-a[1]).slice(0,10).map(([c,n])=>`<tr><td>${c}${PICKS.includes(c)?"（買い目）":""}</td><td>${n}</td><td>${(n/wins*100).toFixed(1)}%</td></tr>`).join("")}</table>`;
+ }catch(e){say("計算でエラーになりました: "+e.message);$("run").disabled=false}
 };
 </script>
 </body>
