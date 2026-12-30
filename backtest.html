@@ -44,6 +44,7 @@ let db=null;
 const openDb=()=>new Promise(ok=>{try{const q=indexedDB.open("boatBack",1);q.onupgradeneeded=()=>q.result.createObjectStore("d");q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)}catch(e){ok(null)}});
 const dbGet=k=>new Promise(ok=>{if(!db)return ok();const q=db.transaction("d").objectStore("d").get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok()});
 const dbPut=(k,v)=>{try{db&&db.transaction("d","readwrite").objectStore("d").put(v,k)}catch(e){}};
+const dbDel=k=>{try{db&&db.transaction("d","readwrite").objectStore("d").delete(k)}catch(e){}};
 function compact(json){
  const out=[];
  for(const [j,st] of Object.entries(json.programs?.stadiums||{}))
@@ -51,20 +52,24 @@ function compact(json){
    const res=race.result;if(!res?.technique_number)continue;
    const c3=[];for(const q of Object.values(res.racers||{}))if(q.course_number===3&&q.number)c3.push([q.number,q.place_number===1?res.technique_number:0]);
    const R=race.racers||{},pv=race.preview||{};
-   out.push({j,c3,r:[1,2,3,4].map(n=>{const x=R[n]||{};return [x.average_start_timing,x.national_win_rate,x.number,x.rank_number]}),
+   const P=n=>pv.racers?.[n]||{},RR=Object.values(res.racers||{});
+   const c1=[],c2=[],won3=RR.some(q=>q.course_number===3&&q.place_number===1)?1:0;
+   for(const q of RR){if(q.course_number===1&&q.number)c1.push([q.number,q.place_number===1?1:0]);if(q.course_number===2&&q.number)c2.push([q.number,won3])}
+   out.push({j,c3,c1,c2,m:[1,2,3].map(n=>R[n]?.motor_top_2_percent),f:[1,2].map(n=>R[n]?.flying_count),
+    ex:[1,2,3].map(n=>P(n).exhibition_time),pst:[1,2,3].map(n=>P(n).start_timing),r:[1,2,3,4].map(n=>{const x=R[n]||{};return [x.average_start_timing,x.national_win_rate,x.number,x.rank_number]}),
     wind:pv.wind_speed,course:pv.racers?.["3"]?.course_number,tri:(res.payouts?.trifecta||[]).map(t=>[t.combination,t.amount])});
   }
  return out;
 }
 async function day(d){
- const hit=await dbGet(d);if(hit)return hit;
+ const hit=await dbGet("b"+d);if(hit)return hit;
  const res=await fetch(`https://boatraceopenapi.github.io/api/v1/${d.slice(0,4)}/${d}.json`);
  if(res.status===404)return [];
  if(!res.ok)throw new Error(res.status);
- const v=compact(await res.json());if(v.length)dbPut(d,v);return v;
+ const v=compact(await res.json());if(v.length){dbPut("b"+d,v);dbDel(d)}return v;
 }
 // 予想アプリの必須条件と条件分け
-function judge(x,stat){
+function judge(x,stat,st1,st2){
  const [a,b,c,e]=x.r,[s1,w1]=a,[s2]=b,[st,w3,no,rank]=c,s4=e[0];
  if(x.course&&x.course!==3)return null;
  if(!(st>0&&s1>0&&s2>0&&w3>0&&w1>0)||st>s1||st>s2||w3<4.5)return null;
@@ -77,9 +82,26 @@ function judge(x,stat){
  if(STRONG.includes(x.j))tags.push("3コースが強い場");
  // A2・B1厳選用の条件
  const f=[w1<5,s2-st>=.02,!!(h&&h[0]>=5&&h[1]/h[0]>=.2),s1-st>=.02,w3>=5.5];
- return {tags,rank,f};
+ // 追加で検証する条件(データがない場合は当てはまらない扱い)
+ const h1=st1.get(a[2]),h2=st2.get(b[2]),[e1,e2,e3]=x.ex||[],[p1,p2,p3]=x.pst||[],[m1,,m3]=x.m||[],[f1,f2]=x.f||[];
+ const more=[
+  !!(h1&&h1[0]>=10&&h1[1]/h1[0]<.4),
+  !!(h2&&h2[0]>=10&&h2[1]/h2[0]>=.15),
+  e1>0&&e2>0&&e3>0&&e3<e1&&e3<e2,
+  [p1,p2,p3].every(v=>typeof v==="number"&&v>=0)&&p3<p1&&p3<p2,
+  m3>=40,
+  m1>0&&m1<30,
+  f1>0||f2>0];
+ return {tags,rank,f:f.concat(more),more};
 }
-const NAMES=["1号艇の勝率5未満","2号艇よりSTが0.02以上速い","3コース勝率20%以上","1号艇よりSTが0.02以上速い","3号艇の勝率5.5以上"];
+const MORE=["1号艇の1コース1着率40%未満","2号艇が2コースの時に3コースが15%以上勝つ","3号艇の展示タイムが1・2号艇より速い","3号艇の展示STが1・2号艇より速い","3号艇のモーター2連率40%以上","1号艇のモーター2連率30%未満","1・2号艇のどちらかがF持ち"];
+function single(g,recent){
+ const rate=a=>a.length?(a.filter(q=>q.win).length/a.length*100).toFixed(1)+"%":"-";
+ const roi=a=>a.length?Math.round(a.reduce((s,q)=>s+q.back,0)/(a.length*400)*100)+"%":"-";
+ const list=[["条件なし",g]].concat(MORE.map((n,i)=>[n,g.filter(q=>q.more[i])]));
+ return `<h2>追加条件の効果</h2><p>「条件なし」より前・直近の両方で高い条件が有望です。</p><table><tr><th>条件</th><th>R数</th><th>前の1着</th><th>直近30日の1着</th><th>回収率</th></tr>${list.map(([n,a])=>`<tr><td>${n}</td><td>${a.length}</td><td>${rate(a.filter(q=>q.date<recent))}</td><td>${rate(a.filter(q=>q.date>=recent))}</td><td>${roi(a)}</td></tr>`).join("")}</table>`;
+}
+const NAMES=["1号艇の勝率5未満","2号艇よりSTが0.02以上速い","3コース勝率20%以上","1号艇よりSTが0.02以上速い","3号艇の勝率5.5以上",...MORE];
 // 条件の組み合わせを直近30日より前の成績で順位づけし、直近30日で確かめる
 function select(all,recent,days){
  const g=all.filter(q=>q.rank===2||q.rank===3),old=g.filter(q=>q.date<recent);
@@ -88,6 +110,8 @@ function select(all,recent,days){
  const roi=a=>a.length?Math.round(a.reduce((s,q)=>s+q.back,0)/(a.length*400)*100)+"%":"-";
  const rows=[];
  for(let m=0;m<1<<NAMES.length;m++){
+  // 重ねすぎると偶然が混ざるので条件は3つまで
+  if(NAMES.reduce((c,n,i)=>c+(m>>i&1),0)>3)continue;
   const ok=q=>q.f.every((v,i)=>!(m>>i&1)||v),a=old.filter(ok);
   if(a.length<100)continue;
   const all2=g.filter(ok);
@@ -117,15 +141,20 @@ $("run").onclick=async()=>{
  // 不成立などで出目が空のものは除く(保存済みのデータにも適用)
  for(const list of data)for(const x of list)x.tri=(x.tri||[]).filter(t=>typeof t[0]==="string"&&t[1]>0);
  // 古い日から順に判定し、その日より前の3コース成績だけを使う
- const stat=new Map(),picked=[],base=[];
+ const stat=new Map(),stat1=new Map(),stat2=new Map(),picked=[],base=[];
+ const add=(map,no,t)=>{const h=map.get(no)||[0,0];h[0]++;if(t)h[1]++;map.set(no,h)};
  dates.forEach((day,i)=>{
   if(day.test)for(const x of data[i]){
    if(!x.tri.length)continue;
    const o=bet(x);base.push(o);
-   const q=judge(x,stat);
+   const q=judge(x,stat,stat1,stat2);
    if(q&&(!cls||cls.includes(String(q.rank))))picked.push({...o,...q,j:x.j,date:day.d,tri:x.tri});
   }
-  for(const x of data[i])for(const [no,t] of x.c3){const h=stat.get(no)||[0,0];h[0]++;if(t)h[1]++;stat.set(no,h)}
+  for(const x of data[i]){
+   for(const [no,t] of x.c3)add(stat,no,t);
+   for(const [no,t] of x.c1||[])add(stat1,no,t);
+   for(const [no,t] of x.c2||[])add(stat2,no,t);
+  }
  });
  $("run").disabled=false;
  if(!picked.length)return say("条件に合うレースがありませんでした。");
@@ -137,7 +166,8 @@ $("run").onclick=async()=>{
  const good=picked.filter(q=>!BAD.includes(q.j));
  // 除く3場は直近30日の結果から選んだので、それより前の期間で確かめる
  const recent=new Date(jst-30*864e5).toISOString().slice(0,10).replaceAll("-",""),old=g=>g.filter(q=>q.date<recent);
- $("out").innerHTML=(cls==="1"?"":select(picked,recent,testDays.length))
+ $("out").innerHTML=single(picked,recent)
+  +(cls==="1"?"":select(picked,recent,testDays.length))
   +setTable("買い目の比較",picked)
   +setTable("買い目の比較・住之江/尼崎/大村を除く",good)
   +setTable("直近30日より前だけ・全場",old(picked))
